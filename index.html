@@ -36,7 +36,8 @@
 </head>
 <body class="bg-gray-900 text-white min-h-screen flex items-center justify-center p-4">
 
-    <div class="w-full max-w-2xl mx-auto bg-gray-800 rounded-xl shadow-2xl p-6 md:p-8 space-y-6">
+    <!-- Main App Container -->
+    <div id="main-container" class="w-full max-w-2xl mx-auto bg-gray-800 rounded-xl shadow-2xl p-6 md:p-8 space-y-6">
         
         <!-- Header Section -->
         <div class="text-center">
@@ -92,11 +93,22 @@
 
     <script type="module">
         // Import Firebase modules
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, setDoc, onSnapshot, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
+
+        // Your web app's Firebase configuration
+        const firebaseConfig = {
+            apiKey: "AIzaSyBDSCnU55B9MWD-RtA_8h8YSQJ7tLHIaYI",
+            authDomain: "locate-me-f911e.firebaseapp.com",
+            projectId: "locate-me-f911e",
+            storageBucket: "locate-me-f911e.appspot.com",
+            messagingSenderId: "205638974461",
+            appId: "1:205638974461:web:56ece2c12f0eefc0383794"
+        };
 
         // DOM Elements
+        const mainContainer = document.getElementById('main-container');
         const startBtn = document.getElementById('start-btn');
         const stopBtn = document.getElementById('stop-btn');
         const startSection = document.getElementById('start-section');
@@ -117,7 +129,8 @@
         let db, auth;
         let watchId = null;
         let sessionId = null;
-        let unsubscribe = null; // To stop listening to Firestore updates
+        let unsubscribe = null;
+        const appId = 'live-location-sharer'; // A default ID for the app path
 
         // --- Map Functions ---
         const initMap = (lat, lon) => {
@@ -130,9 +143,8 @@
         };
 
         const updateMap = (lat, lon, username = "الموقع الحالي") => {
-            if (!map) {
-                initMap(lat, lon);
-            } else {
+            if (!map) initMap(lat, lon);
+            else {
                  const newLatLng = new L.LatLng(lat, lon);
                  marker.setLatLng(newLatLng);
                  map.setView(newLatLng);
@@ -154,9 +166,9 @@
             if (db && sessionId) {
                  const userId = auth.currentUser?.uid;
                  if (!userId) return;
-                 const docRef = doc(db, `artifacts/${appId}/users/${userId}/locations`, sessionId);
+                 const docRef = doc(db, `artifacts/${appId}/public/data/locations`, sessionId);
                  try {
-                    await setDoc(docRef, { latitude, longitude, lastUpdated: serverTimestamp() });
+                    await setDoc(docRef, { latitude, longitude, lastUpdated: serverTimestamp(), sharerId: userId });
                  } catch (e) {
                     console.error("Error writing to Firestore: ", e);
                     showStatus("خطأ في تحديث الموقع. قد تكون هناك مشكلة في الاتصال.", true);
@@ -167,9 +179,7 @@
         const handleLocationError = (error) => {
             let message = '';
             switch(error.code) {
-                case error.PERMISSION_DENIED:
-                    message = "لقد رفضت طلب تحديد الموقع. يرجى تمكين الوصول للموقع من إعدادات المتصفح.";
-                    break;
+                case error.PERMISSION_DENIED: message = "لقد رفضت طلب تحديد الموقع. يرجى تمكين الوصول للموقع من إعدادات المتصفح."; break;
                 case error.POSITION_UNAVAILABLE: message = "معلومات الموقع غير متاحة حالياً."; break;
                 case error.TIMEOUT: message = "انتهت مهلة طلب الحصول على موقع المستخدم."; break;
                 default: message = "حدث خطأ غير معروف."; break;
@@ -190,10 +200,9 @@
             startSection.classList.add('hidden');
             sharingSection.classList.remove('hidden');
 
-            sessionId = crypto.randomUUID();
+            sessionId = auth.currentUser.uid + '-' + Date.now(); // More unique session ID
             const url = new URL(window.location.href);
             url.searchParams.set('session', sessionId);
-            url.searchParams.set('sharerId', auth.currentUser.uid); // Add sharerId to the URL
             shareLinkInput.value = url.href;
 
             watchId = navigator.geolocation.watchPosition(handleLocationUpdate, handleLocationError, {
@@ -211,77 +220,69 @@
                 unsubscribe();
                 unsubscribe = null;
             }
-            if (db && sessionId && auth.currentUser) {
-                const docRef = doc(db, `artifacts/${appId}/users/${auth.currentUser.uid}/locations`, sessionId);
-                await deleteDoc(docRef);
+            if (db && sessionId) {
+                const docRef = doc(db, `artifacts/${appId}/public/data/locations`, sessionId);
+                await deleteDoc(docRef).catch(e => console.error("Error deleting doc: ", e));
             }
             showStatus('تم إيقاف المشاركة بنجاح.');
             setTimeout(() => {
-                 window.location.href = window.location.pathname; // Reset page
+                 window.location.href = window.location.pathname;
             }, 2000);
         };
 
-        const startViewing = (sessionIdToView, sharerId) => {
+        const startViewing = (sessionIdToView) => {
             mainHeading.textContent = "عرض موقع مباشر";
             subHeading.textContent = "أنت الآن تشاهد موقعًا يتم تحديثه مباشرةً.";
             startSection.classList.add('hidden');
             sharingSection.classList.remove('hidden');
-            sharerControls.classList.add('hidden'); // Hide controls for viewers
+            sharerControls.classList.add('hidden');
             
             showStatus('جاري الاتصال بجلسة المشاركة...');
             
-            const docRef = doc(db, `artifacts/${appId}/users/${sharerId}/locations`, sessionIdToView);
+            const docRef = doc(db, `artifacts/${appId}/public/data/locations`, sessionIdToView);
             unsubscribe = onSnapshot(docRef, (doc) => {
                 if (doc.exists()) {
                     const data = doc.data();
                     updateMap(data.latitude, data.longitude, "الموقع المشترك");
                     showStatus('متصل! يتم عرض الموقع المباشر.', false);
                 } else {
-                    showStatus('انتهت جلسة المشاركة من قبل المستخدم الآخر.', true);
-                    if(map) map.remove();
-                    map = null;
+                    showStatus('انتهت جلسة المشاركة من قبل المستخدم الآخر أو أن الرابط غير صحيح.', true);
+                    if(map) map.remove(); map = null;
                 }
             }, (error) => {
                 console.error("Error listening to document: ", error);
                 showStatus("فشل الاتصال بجلسة المشاركة. قد يكون الرابط غير صحيح.", true);
             });
         };
-
+        
         // --- Initialization ---
-        const initialize = async () => {
-             try {
-                // These are special variables provided by the environment.
-                const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initializeAppLogic = async () => {
+            try {
                 const app = initializeApp(firebaseConfig);
                 db = getFirestore(app);
                 auth = getAuth(app);
-
-                // Sign in the user.
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
-                } else {
-                    await signInAnonymously(auth);
-                }
-
-                // Decide whether to start sharing or viewing.
+                await signInAnonymously(auth);
+                
                 const urlParams = new URLSearchParams(window.location.search);
                 const sessionIdParam = urlParams.get('session');
-                const sharerIdParam = urlParams.get('sharerId');
-
-                if (sessionIdParam && sharerIdParam) {
-                    startViewing(sessionIdParam, sharerIdParam);
-                } else {
-                    // It's a sharer. Wait for button click.
+                
+                if (sessionIdParam) {
+                    startViewing(sessionIdParam);
                 }
-
             } catch (error) {
-                console.error("Firebase initialization failed:", error);
-                showStatus("فشل تهيئة التطبيق. لا يمكن بدء مشاركة الموقع.", true);
+                console.error("Firebase Initialization Failed:", error);
+                let userMessage = "فشل تهيئة Firebase. لا يمكن بدء مشاركة الموقع.";
+                // Check for the specific authentication error
+                if (error.code === 'auth/configuration-not-found') {
+                    userMessage = "فشل المصادقة. يرجى التأكد من تفعيل 'تسجيل الدخول المجهول' (Anonymous sign-in) في إعدادات مشروعك على Firebase.";
+                }
+                showStatus(userMessage, true);
+                startBtn.disabled = true;
             }
         };
+
+        window.addEventListener('load', initializeAppLogic);
         
-        // --- Event Listeners ---
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
         startBtn.addEventListener('click', startSharing);
         stopBtn.addEventListener('click', stopSharing);
         copyBtn.addEventListener('click', () => {
@@ -294,12 +295,8 @@
                     copyIcon.classList.remove('hidden');
                     checkIcon.classList.add('hidden');
                 }, 2000);
-            } catch (err) {
-                console.error('Failed to copy text: ', err);
-            }
+            } catch (err) { console.error('Failed to copy text: ', err); }
         });
-        
-        window.addEventListener('load', initialize);
 
     </script>
 </body>
