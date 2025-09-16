@@ -40,14 +40,14 @@
         
         <!-- Header Section -->
         <div class="text-center">
-            <h1 class="text-3xl md:text-4xl font-bold text-cyan-400">مشاركة موقعك المباشر</h1>
+            <h1 id="main-heading" class="text-3xl md:text-4xl font-bold text-cyan-400">مشاركة موقعك المباشر</h1>
             <p id="sub-heading" class="text-gray-400 mt-2">احصل على رابط لمشاركة موقعك الجغرافي مع الآخرين في الوقت الفعلي.</p>
         </div>
 
         <!-- Start Sharing Button -->
         <div id="start-section" class="text-center">
             <button id="start-btn" class="bg-cyan-500 hover:bg-cyan-600 text-white font-bold py-3 px-8 rounded-lg text-lg transition-all duration-300 transform hover:scale-105 shadow-lg shadow-cyan-500/30">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 inline-block mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 inline-block ml-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
                 </svg>
@@ -56,7 +56,7 @@
         </div>
 
         <!-- Status Message -->
-        <div id="status" class="text-center text-yellow-400 hidden"></div>
+        <div id="status" class="text-center text-yellow-400 hidden p-3 bg-gray-700/50 rounded-lg"></div>
 
         <!-- Sharing Info Section (hidden by default) -->
         <div id="sharing-section" class="hidden space-y-6">
@@ -66,11 +66,11 @@
             </div>
 
             <!-- Shareable Link -->
-            <div>
-                <label for="share-link" class="block mb-2 text-sm font-medium text-gray-300">رابط المشاركة الخاص بك:</label>
+            <div id="sharer-controls">
+                <label for="share-link" class="block mb-2 text-sm font-medium text-gray-300">رابط المشاركة الخاص بك (يتم التحديث مباشرة):</label>
                 <div class="flex items-center space-x-2 space-x-reverse">
                     <input id="share-link" type="text" readonly class="bg-gray-700 border border-gray-600 text-gray-200 text-sm rounded-lg focus:ring-cyan-500 focus:border-cyan-500 block w-full p-2.5" placeholder="يتم الآن إنشاء الرابط...">
-                    <button id="copy-btn" class="bg-gray-600 hover:bg-gray-500 text-white p-2.5 rounded-lg transition-colors">
+                    <button id="copy-btn" class="bg-gray-600 hover:bg-gray-500 text-white p-2.5 rounded-lg transition-colors shrink-0">
                         <svg id="copy-icon" xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
                         </svg>
@@ -79,14 +79,26 @@
                         </svg>
                     </button>
                 </div>
+                 <button id="stop-btn" class="mt-4 w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-6 rounded-lg text-lg transition-all duration-300 transform hover:scale-105 shadow-lg shadow-red-500/30">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 inline-block ml-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M9 10h.01M15 10h.01M9 14h6" />
+                    </svg>
+                    إيقاف المشاركة
+                </button>
             </div>
         </div>
-
     </div>
 
-    <script>
+    <script type="module">
+        // Import Firebase modules
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
         // DOM Elements
         const startBtn = document.getElementById('start-btn');
+        const stopBtn = document.getElementById('stop-btn');
         const startSection = document.getElementById('start-section');
         const sharingSection = document.getElementById('sharing-section');
         const statusDiv = document.getElementById('status');
@@ -94,150 +106,202 @@
         const copyBtn = document.getElementById('copy-btn');
         const mapElement = document.getElementById('map');
         const subHeading = document.getElementById('sub-heading');
+        const mainHeading = document.getElementById('main-heading');
         const copyIcon = document.getElementById('copy-icon');
         const checkIcon = document.getElementById('check-icon');
+        const sharerControls = document.getElementById('sharer-controls');
 
+        // App state
         let map = null;
         let marker = null;
+        let db, auth;
+        let watchId = null;
+        let sessionId = null;
+        let unsubscribe = null; // To stop listening to Firestore updates
 
-        // Initialize map function
+        // --- Map Functions ---
         const initMap = (lat, lon) => {
-            if (map) return; // Prevent re-initialization
-            map = L.map(mapElement).setView([lat, lon], 15);
+            if (map) return;
+            map = L.map(mapElement).setView([lat, lon], 16);
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             }).addTo(map);
-            marker = L.marker([lat, lon]).addTo(map);
+            marker = L.marker([lat, lon]).addTo(map).bindPopup("الموقع الحالي").openPopup();
         };
 
-        // Update map and marker position
-        const updateMap = (lat, lon) => {
+        const updateMap = (lat, lon, username = "الموقع الحالي") => {
             if (!map) {
                 initMap(lat, lon);
+            } else {
+                 const newLatLng = new L.LatLng(lat, lon);
+                 marker.setLatLng(newLatLng);
+                 map.setView(newLatLng);
             }
-            const newLatLng = new L.LatLng(lat, lon);
-            marker.setLatLng(newLatLng);
-            map.setView(newLatLng);
+             marker.getPopup().setContent(username).openOn(map);
+        };
+        
+        const showStatus = (message, isError = false) => {
+            statusDiv.textContent = message;
+            statusDiv.classList.remove('hidden');
+            statusDiv.className = `text-center p-3 bg-gray-700/50 rounded-lg ${isError ? 'text-red-400' : 'text-yellow-400'}`;
         };
 
-        // Handle Geolocation Success
-        const handleSuccess = (position) => {
+        // --- Geolocation Handlers ---
+        const handleLocationUpdate = async (position) => {
             const { latitude, longitude } = position.coords;
-
-            statusDiv.classList.add('hidden');
-            sharingSection.classList.remove('hidden');
+            updateMap(latitude, longitude, "موقعي");
             
-            updateMap(latitude, longitude);
-
-            // Update the shareable link only if it's not already set
-            if (!shareLinkInput.value) {
-                const url = new URL(window.location.href);
-                url.searchParams.set('lat', latitude);
-                url.searchParams.set('lon', longitude);
-                shareLinkInput.value = url.href;
+            if (db && sessionId) {
+                 const userId = auth.currentUser?.uid;
+                 if (!userId) return;
+                 const docRef = doc(db, `artifacts/${appId}/users/${userId}/locations`, sessionId);
+                 try {
+                    await setDoc(docRef, { latitude, longitude, lastUpdated: serverTimestamp() });
+                 } catch (e) {
+                    console.error("Error writing to Firestore: ", e);
+                    showStatus("خطأ في تحديث الموقع. قد تكون هناك مشكلة في الاتصال.", true);
+                 }
             }
         };
 
-        // Handle Geolocation Error
-        const handleError = (error) => {
+        const handleLocationError = (error) => {
             let message = '';
             switch(error.code) {
                 case error.PERMISSION_DENIED:
                     message = "لقد رفضت طلب تحديد الموقع. يرجى تمكين الوصول للموقع من إعدادات المتصفح.";
                     break;
-                case error.POSITION_UNAVAILABLE:
-                    message = "معلومات الموقع غير متاحة حالياً.";
-                    break;
-                case error.TIMEOUT:
-                    message = "انتهت مهلة طلب الحصول على موقع المستخدم.";
-                    break;
-                default:
-                    message = "حدث خطأ غير معروف.";
-                    break;
+                case error.POSITION_UNAVAILABLE: message = "معلومات الموقع غير متاحة حالياً."; break;
+                case error.TIMEOUT: message = "انتهت مهلة طلب الحصول على موقع المستخدم."; break;
+                default: message = "حدث خطأ غير معروف."; break;
             }
-            statusDiv.textContent = message;
-            statusDiv.classList.remove('hidden');
-            statusDiv.classList.replace('text-yellow-400', 'text-red-400');
-            startBtn.disabled = false;
-            startBtn.textContent = 'حاول مرة أخرى';
+            showStatus(message, true);
+            stopSharing(); // Clean up if an error occurs
         };
-        
-        // Start Sharing button click event
-        startBtn.addEventListener('click', () => {
-            if (!navigator.geolocation) {
-                statusDiv.textContent = 'المتصفح الخاص بك لا يدعم تحديد المواقع الجغرافية.';
-                statusDiv.classList.remove('hidden');
+
+        // --- Core App Logic ---
+        const startSharing = () => {
+             if (!navigator.geolocation) {
+                showStatus('المتصفح الخاص بك لا يدعم تحديد المواقع الجغرافية.', true);
                 return;
             }
-
+            
             startBtn.disabled = true;
-            statusDiv.textContent = 'جاري تحديد موقعك... يرجى الانتظار والموافقة على الطلب.';
-            statusDiv.classList.remove('hidden');
+            showStatus('جاري بدء المشاركة...');
             startSection.classList.add('hidden');
+            sharingSection.classList.remove('hidden');
 
-            navigator.geolocation.watchPosition(handleSuccess, handleError, {
-                enableHighAccuracy: true,
-                timeout: 10000,
-                maximumAge: 0
+            sessionId = crypto.randomUUID();
+            const url = new URL(window.location.href);
+            url.searchParams.set('session', sessionId);
+            url.searchParams.set('sharerId', auth.currentUser.uid); // Add sharerId to the URL
+            shareLinkInput.value = url.href;
+
+            watchId = navigator.geolocation.watchPosition(handleLocationUpdate, handleLocationError, {
+                enableHighAccuracy: true, timeout: 10000, maximumAge: 0
             });
-        });
+            showStatus('المشاركة المباشرة نشطة الآن!', false);
+        };
+        
+        const stopSharing = async () => {
+            if (watchId !== null) {
+                navigator.geolocation.clearWatch(watchId);
+                watchId = null;
+            }
+             if (unsubscribe) {
+                unsubscribe();
+                unsubscribe = null;
+            }
+            if (db && sessionId && auth.currentUser) {
+                const docRef = doc(db, `artifacts/${appId}/users/${auth.currentUser.uid}/locations`, sessionId);
+                await deleteDoc(docRef);
+            }
+            showStatus('تم إيقاف المشاركة بنجاح.');
+            setTimeout(() => {
+                 window.location.href = window.location.pathname; // Reset page
+            }, 2000);
+        };
 
-        // Copy button click event
+        const startViewing = (sessionIdToView, sharerId) => {
+            mainHeading.textContent = "عرض موقع مباشر";
+            subHeading.textContent = "أنت الآن تشاهد موقعًا يتم تحديثه مباشرةً.";
+            startSection.classList.add('hidden');
+            sharingSection.classList.remove('hidden');
+            sharerControls.classList.add('hidden'); // Hide controls for viewers
+            
+            showStatus('جاري الاتصال بجلسة المشاركة...');
+            
+            const docRef = doc(db, `artifacts/${appId}/users/${sharerId}/locations`, sessionIdToView);
+            unsubscribe = onSnapshot(docRef, (doc) => {
+                if (doc.exists()) {
+                    const data = doc.data();
+                    updateMap(data.latitude, data.longitude, "الموقع المشترك");
+                    showStatus('متصل! يتم عرض الموقع المباشر.', false);
+                } else {
+                    showStatus('انتهت جلسة المشاركة من قبل المستخدم الآخر.', true);
+                    if(map) map.remove();
+                    map = null;
+                }
+            }, (error) => {
+                console.error("Error listening to document: ", error);
+                showStatus("فشل الاتصال بجلسة المشاركة. قد يكون الرابط غير صحيح.", true);
+            });
+        };
+
+        // --- Initialization ---
+        const initialize = async () => {
+             try {
+                // These are special variables provided by the environment.
+                const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Sign in the user.
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                // Decide whether to start sharing or viewing.
+                const urlParams = new URLSearchParams(window.location.search);
+                const sessionIdParam = urlParams.get('session');
+                const sharerIdParam = urlParams.get('sharerId');
+
+                if (sessionIdParam && sharerIdParam) {
+                    startViewing(sessionIdParam, sharerIdParam);
+                } else {
+                    // It's a sharer. Wait for button click.
+                }
+
+            } catch (error) {
+                console.error("Firebase initialization failed:", error);
+                showStatus("فشل تهيئة التطبيق. لا يمكن بدء مشاركة الموقع.", true);
+            }
+        };
+        
+        // --- Event Listeners ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        startBtn.addEventListener('click', startSharing);
+        stopBtn.addEventListener('click', stopSharing);
         copyBtn.addEventListener('click', () => {
             shareLinkInput.select();
-            // Use execCommand for broader compatibility, especially in iFrames
             try {
                 document.execCommand('copy');
                 copyIcon.classList.add('hidden');
                 checkIcon.classList.remove('hidden');
-                
                 setTimeout(() => {
                     copyIcon.classList.remove('hidden');
                     checkIcon.classList.add('hidden');
                 }, 2000);
             } catch (err) {
                 console.error('Failed to copy text: ', err);
-                // Fallback for browsers that don't support execCommand
-                // You could display a message asking the user to copy manually
             }
         });
-
-        // Check for shared location on page load
-        window.addEventListener('load', () => {
-            const urlParams = new URLSearchParams(window.location.search);
-            const lat = urlParams.get('lat');
-            const lon = urlParams.get('lon');
-
-            if (lat && lon) {
-                // This is a shared link view
-                startSection.classList.add('hidden');
-                sharingSection.classList.remove('hidden');
-                shareLinkInput.value = window.location.href;
-                
-                document.title = "موقع تمت مشاركته";
-                document.querySelector('h1').textContent = "عرض موقع مباشر";
-                subHeading.textContent = "أنت الآن تشاهد موقعًا مباشرًا تمت مشاركته معك.";
-                
-                const latNum = parseFloat(lat);
-                const lonNum = parseFloat(lon);
-                
-                if(!isNaN(latNum) && !isNaN(lonNum)) {
-                    initMap(latNum, lonNum);
-                    // In a real-world scenario with a backend, you would use WebSocket
-                    // or polling to get live updates for the shared location.
-                    // For this static example, we just show the initial shared point.
-                    statusDiv.textContent = 'يتم عرض الموقع الذي تمت مشاركته. لن يتم تحديث هذا الموقع تلقائيًا.';
-                    statusDiv.classList.remove('hidden');
-                    statusDiv.classList.replace('text-yellow-400', 'text-blue-400');
-
-                } else {
-                     statusDiv.textContent = 'إحداثيات الموقع المشتركة غير صالحة.';
-                     statusDiv.classList.remove('hidden');
-                     statusDiv.classList.add('text-red-400');
-                }
-            }
-        });
+        
+        window.addEventListener('load', initialize);
 
     </script>
 </body>
 </html>
+
